@@ -70,7 +70,8 @@ type Window struct {
 	clipSeq      uint32
 
 	busy     bool
-	modal    bool
+	picking  bool            // a janela de arquivo (processo separado) está aberta
+	pickCh   chan pickResult // resultado dela
 	lastHide time.Time
 }
 
@@ -79,7 +80,7 @@ type Window struct {
 func Run(core *app.App, showAtStart bool) error {
 	winapi.SetDpiAwarePerMonitorV2()
 
-	w := &Window{core: core, th: appTheme(), hoverIdx: -1, copied: map[string]time.Time{}}
+	w := &Window{core: core, th: appTheme(), hoverIdx: -1, copied: map[string]time.Time{}, pickCh: make(chan pickResult, 1)}
 	inst := winapi.ModuleHandle()
 	wc := winapi.WNDCLASSEXW{
 		Style:     winapi.CS_DROPSHADOW,
@@ -139,10 +140,14 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		w.show()
 		return 0
 
+	case msgPicked:
+		w.pickDone()
+		return 0
+
 	case winapi.WM_ACTIVATE:
 		if winapi.LoWord(wparam) == winapi.WA_INACTIVE {
 			// Fecha ao clicar fora, como o popover "transient" do macOS.
-			if winapi.IsWindowVisible(hwnd) && !w.busy && !w.modal {
+			if winapi.IsWindowVisible(hwnd) && !w.busy {
 				w.hide()
 			}
 		} else {

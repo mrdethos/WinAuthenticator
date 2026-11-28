@@ -73,15 +73,20 @@ Para adicionar uma conta, use **+ Adicionar conta** no painel. O jeito mais ráp
 
 ## Desempenho
 
-Medido no Windows 10, `go1.27`:
+Memória em uso medida no Windows 10, `go1.27`:
 
-| | RAM |
+| Situação | RAM |
 | :--- | :--- |
-| App de bandeja, depois de abrir e fechar o painel 20 vezes | ~12,5 MB |
-| Gerando códigos a cada segundo por 5 minutos | ~10,5 MB |
+| Só o ícone na bandeja (bloqueado) | ~12 MB |
+| Desbloqueado, 22 contas (painel aberto ou fechado) | ~16–18 MB |
+| Depois de adicionar conta por arquivo de imagem | ~17 MB |
+| Depois de colar um print (uma vez; não cresce com novos prints) | +~9 MB |
 | Pico ao digitar a senha (Argon2id) | ~265 MB por ~0,2 s, devolvidos em seguida |
 
-Testes automáticos garantem que a memória do Argon2id é devolvida ao Windows e que gerar códigos não acumula memória.
+- A janela "Abrir arquivo" do Windows carrega no processo bibliotecas do shell (~28 MB) que só saem quando ele termina. Por isso ela roda numa cópia temporária do app (`-escolher-imagem`), que se encerra logo após a escolha.
+- Depois de importar uma imagem, a memória dela é devolvida ao Windows na hora.
+- Com o painel fechado, nada é redesenhado: os códigos só são atualizados com o painel aberto.
+- Testes automáticos garantem que a memória do Argon2id é devolvida e que gerar códigos não acumula memória.
 
 ## Estrutura
 

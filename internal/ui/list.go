@@ -378,19 +378,6 @@ func (w *Window) showAddMenu(anchor winapi.RECT) {
 	}
 }
 
-func (w *Window) importFile() {
-	w.modal = true // o diálogo tira o foco do painel; não fechar por isso
-	path, ok := winapi.OpenFileDialog(w.hwnd, "Selecione a imagem do QR code",
-		[]string{"Imagens (PNG, JPG, GIF, BMP, WebP)", "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp", "Todos os arquivos", "*.*"})
-	w.modal = false
-	if !ok {
-		w.show()
-		return
-	}
-	entries, err := importer.ImportFile(path)
-	w.finishImport(entries, err, "")
-}
-
 func (w *Window) importPrint() {
 	data, ok := winapi.ClipboardDIB(w.hwnd)
 	if !ok {

@@ -26,7 +26,15 @@ func init() {
 func main() {
 	tray := flag.Bool("bandeja", false, "inicia só com o ícone na bandeja, sem abrir o painel (usado no início automático)")
 	vaultPath := flag.String("cofre", "", `caminho do cofre (padrão: %APPDATA%\WinAuthenticator\vault.dat)`)
+	picker := flag.Bool(ui.PickerFlag[1:], false, "uso interno: só mostra a janela para escolher a imagem do QR code")
 	flag.Parse()
+
+	// Modo da cópia temporária que mostra a janela "Abrir arquivo" (vem antes
+	// da checagem de instância única, que barraria esta cópia).
+	if *picker {
+		ui.RunImagePicker()
+		return
+	}
 
 	// Só uma cópia por vez: se já houver uma rodando, pede para ela abrir o painel.
 	_, err := windows.CreateMutex(nil, false, winapi.Str(`Local\WinAuthenticator.SingleInstance`))
