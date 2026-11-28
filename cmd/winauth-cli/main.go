@@ -24,7 +24,6 @@ import (
 
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
-	"golang.org/x/term"
 
 	"github.com/mrdethos/WinAuthenticator/internal/importer"
 	"github.com/mrdethos/WinAuthenticator/internal/otp"
@@ -164,9 +163,8 @@ func (a *app) newPassword() ([]byte, error) {
 // readPassword lê sem mostrar o que é digitado (num terminal de verdade).
 func (a *app) readPassword(prompt string) ([]byte, error) {
 	fmt.Fprint(os.Stderr, prompt)
-	fd := int(os.Stdin.Fd())
-	if term.IsTerminal(fd) {
-		pw, err := term.ReadPassword(fd)
+	if isConsole() {
+		pw, err := readConsolePassword()
 		fmt.Fprintln(os.Stderr)
 		return pw, err
 	}

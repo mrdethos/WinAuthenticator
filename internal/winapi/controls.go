@@ -135,6 +135,15 @@ func RunDialogLoop(dialog uintptr) {
 		if int32(r) <= 0 {
 			return
 		}
+		// Ctrl+Backspace chega ao campo de texto clássico como o caractere
+		// 0x7F, que ele insere (invisível numa senha) em vez de apagar. Aqui
+		// ele apaga tudo antes do cursor, como nos campos de senha do Windows.
+		if m.Message == WM_CHAR && m.WParam == 0x7F && GetParent(m.Hwnd) == dialog {
+			sel := SendMessage(m.Hwnd, EM_GETSEL, 0, 0)
+			SendMessage(m.Hwnd, EM_SETSEL, 0, uintptr(HiWord(sel)))
+			SendMessage(m.Hwnd, WM_CLEAR, 0, 0)
+			continue
+		}
 		if d, _, _ := pIsDialogMessageW.Call(dialog, ptr(&m)); d != 0 {
 			continue
 		}
@@ -142,3 +151,14 @@ func RunDialogLoop(dialog uintptr) {
 		pDispatchMessageW.Call(ptr(&m))
 	}
 }
+
+const (
+	WM_CHAR   = 0x0102
+	WM_CLEAR  = 0x0303
+	EM_GETSEL = 0x00B0
+	EM_SETSEL = 0x00B1
+)
+
+var pGetParent = user32.NewProc("GetParent")
+
+func GetParent(hwnd uintptr) uintptr { r, _, _ := pGetParent.Call(hwnd); return r }
