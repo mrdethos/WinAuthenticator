@@ -56,6 +56,10 @@ const (
 	DT_CALCRECT = 0x0400
 )
 
+// go:uintptrescapes: se um argumento for um ponteiro convertido, o Go o mantém
+// no heap (sem mover) até a chamada terminar.
+//
+//go:uintptrescapes
 func SendMessage(hwnd, msg, wparam, lparam uintptr) uintptr {
 	r, _, _ := pSendMessageW.Call(hwnd, msg, wparam, lparam)
 	return r
@@ -131,7 +135,7 @@ func RegisterSessionNotification(hwnd uintptr) {
 func RunDialogLoop(dialog uintptr) {
 	var m MSG
 	for {
-		r, _, _ := pGetMessageW.Call(ptr(&m), 0, 0, 0)
+		r, _, _ := pGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if int32(r) <= 0 {
 			return
 		}
@@ -144,11 +148,11 @@ func RunDialogLoop(dialog uintptr) {
 			SendMessage(m.Hwnd, WM_CLEAR, 0, 0)
 			continue
 		}
-		if d, _, _ := pIsDialogMessageW.Call(dialog, ptr(&m)); d != 0 {
+		if d, _, _ := pIsDialogMessageW.Call(dialog, uintptr(unsafe.Pointer(&m))); d != 0 {
 			continue
 		}
-		pTranslateMessage.Call(ptr(&m))
-		pDispatchMessageW.Call(ptr(&m))
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 }
 

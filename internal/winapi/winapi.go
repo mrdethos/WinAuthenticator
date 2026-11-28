@@ -247,8 +247,6 @@ func Str(s string) *uint16 {
 	return p
 }
 
-func ptr[T any](v *T) uintptr { return uintptr(unsafe.Pointer(v)) }
-
 func RGB(r, g, b byte) uint32 { return uint32(r) | uint32(g)<<8 | uint32(b)<<16 }
 
 func LoWord(v uintptr) uint16 { return uint16(v) }
@@ -275,7 +273,7 @@ func SetDpiAwarePerMonitorV2() bool {
 
 func RegisterClassEx(wc *WNDCLASSEXW) uint16 {
 	wc.Size = uint32(unsafe.Sizeof(*wc))
-	r, _, _ := pRegisterClassExW.Call(ptr(wc))
+	r, _, _ := pRegisterClassExW.Call(uintptr(unsafe.Pointer(wc)))
 	return uint16(r)
 }
 
@@ -296,12 +294,12 @@ func DefWindowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 func RunMessageLoop() {
 	var m MSG
 	for {
-		r, _, _ := pGetMessageW.Call(ptr(&m), 0, 0, 0)
+		r, _, _ := pGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if int32(r) <= 0 {
 			return
 		}
-		pTranslateMessage.Call(ptr(&m))
-		pDispatchMessageW.Call(ptr(&m))
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 }
 
@@ -326,30 +324,32 @@ func FindWindow(class string) uintptr {
 
 func GetCursorPos() POINT {
 	var p POINT
-	pGetCursorPos.Call(ptr(&p))
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
 	return p
 }
 
 func GetClientRect(hwnd uintptr) RECT {
 	var r RECT
-	pGetClientRect.Call(hwnd, ptr(&r))
+	pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	return r
 }
 
 func BeginPaint(hwnd uintptr, ps *PAINTSTRUCT) uintptr {
-	r, _, _ := pBeginPaint.Call(hwnd, ptr(ps))
+	r, _, _ := pBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(ps)))
 	return r
 }
 
-func EndPaint(hwnd uintptr, ps *PAINTSTRUCT) { pEndPaint.Call(hwnd, ptr(ps)) }
+func EndPaint(hwnd uintptr, ps *PAINTSTRUCT) { pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(ps))) }
 
 func InvalidateRect(hwnd uintptr) { pInvalidateRect.Call(hwnd, 0, 1) }
 
-func FillRect(hdc uintptr, r *RECT, brush uintptr) { pFillRect.Call(hdc, ptr(r), brush) }
+func FillRect(hdc uintptr, r *RECT, brush uintptr) {
+	pFillRect.Call(hdc, uintptr(unsafe.Pointer(r)), brush)
+}
 
 func DrawText(hdc uintptr, text string, r *RECT, format uint32) {
 	s, _ := windows.UTF16FromString(text)
-	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&s[0])), uintptr(len(s)-1), ptr(r), uintptr(format))
+	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&s[0])), uintptr(len(s)-1), uintptr(unsafe.Pointer(r)), uintptr(format))
 }
 
 func CreatePopupMenu() uintptr { r, _, _ := pCreatePopupMenu.Call(); return r }
@@ -380,7 +380,7 @@ func MonitorFromPoint(p POINT) uintptr {
 func GetMonitorInfo(mon uintptr) MONITORINFO {
 	mi := MONITORINFO{}
 	mi.Size = uint32(unsafe.Sizeof(mi))
-	pGetMonitorInfoW.Call(mon, ptr(&mi))
+	pGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi)))
 	return mi
 }
 
@@ -388,7 +388,7 @@ func GetMonitorInfo(mon uintptr) MONITORINFO {
 func MonitorDPI(mon uintptr) uint32 {
 	var x, y uint32
 	if pGetDpiForMonitor.Find() == nil {
-		if r, _, _ := pGetDpiForMonitor.Call(mon, MDT_EFFECTIVE_DPI, ptr(&x), ptr(&y)); r == 0 && x != 0 {
+		if r, _, _ := pGetDpiForMonitor.Call(mon, MDT_EFFECTIVE_DPI, uintptr(unsafe.Pointer(&x)), uintptr(unsafe.Pointer(&y))); r == 0 && x != 0 {
 			return x
 		}
 	}
@@ -424,7 +424,7 @@ func SetRoundedCorners(hwnd uintptr) {
 		return
 	}
 	v := uint32(DWMWCP_ROUND)
-	pDwmSetWindowAttr.Call(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ptr(&v), 4)
+	pDwmSetWindowAttr.Call(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, uintptr(unsafe.Pointer(&v)), 4)
 }
 
 func CreateSolidBrush(color uint32) uintptr {
@@ -451,7 +451,7 @@ func CreateIconFromBGRA(pixels []byte, size int) uintptr {
 	}
 	bih.Size = uint32(unsafe.Sizeof(bih))
 	var bits unsafe.Pointer
-	color, _, _ := pCreateDIBSection.Call(0, ptr(&bih), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	color, _, _ := pCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bih)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if color == 0 {
 		return 0
 	}
@@ -461,7 +461,7 @@ func CreateIconFromBGRA(pixels []byte, size int) uintptr {
 	mask, _, _ := pCreateBitmap.Call(uintptr(size), uintptr(size), 1, 1, uintptr(unsafe.Pointer(&maskBits[0])))
 
 	ii := ICONINFO{FIcon: 1, HbmMask: mask, HbmColor: color}
-	icon, _, _ := pCreateIconIndirect.Call(ptr(&ii))
+	icon, _, _ := pCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
 	DeleteObject(color)
 	DeleteObject(mask)
 	return icon
@@ -471,7 +471,7 @@ func DestroyIcon(icon uintptr) { pDestroyIcon.Call(icon) }
 
 func ShellNotifyIcon(msg uint32, nid *NOTIFYICONDATAW) bool {
 	nid.Size = uint32(unsafe.Sizeof(*nid))
-	r, _, _ := pShellNotifyIconW.Call(uintptr(msg), ptr(nid))
+	r, _, _ := pShellNotifyIconW.Call(uintptr(msg), uintptr(unsafe.Pointer(nid)))
 	return r != 0
 }
 
@@ -480,7 +480,7 @@ func NotifyIconRect(hwnd uintptr, id uint32) (RECT, bool) {
 	nii := NOTIFYICONIDENTIFIER{Wnd: hwnd, ID: id}
 	nii.Size = uint32(unsafe.Sizeof(nii))
 	var r RECT
-	res, _, _ := pShellNotifyRect.Call(ptr(&nii), ptr(&r))
+	res, _, _ := pShellNotifyRect.Call(uintptr(unsafe.Pointer(&nii)), uintptr(unsafe.Pointer(&r)))
 	// S_OK (0) ou S_FALSE (1, ícone escondido no overflow "^": o retângulo é o da setinha).
 	return r, int32(res) >= 0 && r.Right > r.Left
 }
