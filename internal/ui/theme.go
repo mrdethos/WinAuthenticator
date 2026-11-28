@@ -18,6 +18,8 @@ type theme struct {
 	inputBg    uint32
 	border     uint32
 	frame      uint32
+	hoverBg    uint32
+	success    uint32
 }
 
 var (
@@ -32,6 +34,8 @@ var (
 		inputBg:    winapi.RGB(0x2D, 0x2D, 0x2D),
 		border:     winapi.RGB(0x55, 0x55, 0x55),
 		frame:      winapi.RGB(0x3A, 0x3A, 0x3A),
+		hoverBg:    winapi.RGB(0x2E, 0x2E, 0x2E),
+		success:    winapi.RGB(0x6C, 0xCB, 0x5F),
 	}
 	lightTheme = theme{
 		background: winapi.RGB(0xF3, 0xF3, 0xF3),
@@ -43,6 +47,8 @@ var (
 		inputBg:    winapi.RGB(0xFF, 0xFF, 0xFF),
 		border:     winapi.RGB(0xC0, 0xC0, 0xC0),
 		frame:      winapi.RGB(0xD0, 0xD0, 0xD0),
+		hoverBg:    winapi.RGB(0xE5, 0xE5, 0xE5),
+		success:    winapi.RGB(0x10, 0x7C, 0x10),
 	}
 )
 

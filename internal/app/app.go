@@ -6,6 +6,7 @@ package app
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/mrdethos/WinAuthenticator/internal/otp"
@@ -28,6 +29,8 @@ var (
 	ErrMismatch = errors.New("as senhas não conferem")
 	ErrNotOpen  = errors.New("o cofre está bloqueado")
 	ErrIndex    = errors.New("conta inexistente")
+
+	ErrAlreadyRegistered = errors.New("essas contas já estão cadastradas")
 )
 
 type App struct {
@@ -137,12 +140,47 @@ func (a *App) save() error {
 }
 
 // Add adiciona contas e salva.
-func (a *App) Add(entries []otp.Entry) error {
+// Contas que já existem (ativas ou removidas, comparando a chave secreta) são
+// ignoradas, como no original. Devolve quantas foram adicionadas.
+func (a *App) Add(entries []otp.Entry) (int, error) {
 	if a.state != Unlocked {
-		return ErrNotOpen
+		return 0, ErrNotOpen
 	}
-	a.vault.Active = append(a.vault.Active, entries...)
-	return a.save()
+	seen := map[string]bool{}
+	for _, e := range append(append([]otp.Entry{}, a.vault.Active...), a.vault.Removed...) {
+		seen[secretKey(e.Secret)] = true
+	}
+	added := 0
+	for _, e := range entries {
+		k := secretKey(e.Secret)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		a.vault.Active = append(a.vault.Active, e)
+		added++
+	}
+	if added == 0 {
+		return 0, ErrAlreadyRegistered
+	}
+	return added, a.save()
+}
+
+// secretKey normaliza a chave para comparar ("jbsw y3dp" == "JBSWY3DP").
+func secretKey(s string) string {
+	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "", "=", "").Replace(s))
+}
+
+// CopyableCode gera o código atual da conta ativa i.
+func (a *App) CopyableCode(i int) (string, error) {
+	if a.state != Unlocked {
+		return "", ErrNotOpen
+	}
+	if i < 0 || i >= len(a.vault.Active) {
+		return "", ErrIndex
+	}
+	a.Touch()
+	return otp.Generate(a.vault.Active[i], a.now())
 }
 
 // Archive move a conta ativa i para os removidos.

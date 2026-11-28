@@ -18,13 +18,17 @@ const (
 	msgTray = winapi.WM_APP + 1 // eventos do ícone da bandeja
 	MsgShow = winapi.WM_APP + 2 // outra instância pediu para abrir o painel
 
-	cmdOpen = 100
-	cmdLock = 101
-	cmdQuit = 102
+	cmdOpen   = 100
+	cmdImport = 101
+	cmdLock   = 102
+	cmdQuit   = 103
 
 	editID0 = 10 // IDs dos campos de texto
 
-	timerAutoLock   = 1
+	timerAutoLock   = 1 // verifica o bloqueio automático
+	timerTick       = 2 // atualiza os códigos com o painel aberto
+	timerClipboard  = 3 // limpa a área de transferência
+	timerCopied     = 4 // tira o "Copiado!"
 	autoLockCheckMs = 15_000
 )
 
@@ -39,14 +43,34 @@ type Window struct {
 	dpi            uint32
 	fontTitle      uintptr
 	fontBody       uintptr
+	fontRow        uintptr
+	fontSmall      uintptr
+	fontCode       uintptr
 	inputBrush     uintptr
 	edits          [2]uintptr
 
-	elems    []elem
-	height   int32
-	errMsg   string
+	elems     []elem
+	height    int32
+	maxH      int32
+	listRect  winapi.RECT
+	listTotal int32 // altura de todas as linhas (maior que listRect = tem rolagem)
+	scroll    int32
+	view      int
+	hoverIdx  int
+	hoverAux  bool
+	tracking  bool
+
+	errMsg       string
+	status       string
+	statusOK     bool
+	statusUntil  time.Time
+	confirmID    string
+	confirmUntil time.Time
+	copied       map[string]time.Time
+	clipSeq      uint32
+
 	busy     bool
-	hover    bool
+	modal    bool
 	lastHide time.Time
 }
 
@@ -55,7 +79,7 @@ type Window struct {
 func Run(core *app.App, showAtStart bool) error {
 	winapi.SetDpiAwarePerMonitorV2()
 
-	w := &Window{core: core, th: appTheme()}
+	w := &Window{core: core, th: appTheme(), hoverIdx: -1, copied: map[string]time.Time{}}
 	inst := winapi.ModuleHandle()
 	wc := winapi.WNDCLASSEXW{
 		Style:     winapi.CS_DROPSHADOW,
@@ -68,7 +92,7 @@ func Run(core *app.App, showAtStart bool) error {
 		return windows.GetLastError()
 	}
 	w.hwnd = winapi.CreateWindowEx(winapi.WS_EX_TOOLWINDOW|winapi.WS_EX_TOPMOST,
-		winapi.Str(ClassName), winapi.Str("WinAuthenticator"), winapi.WS_POPUP,
+		winapi.Str(ClassName), winapi.Str("WinAuthenticator"), winapi.WS_POPUP|winapi.WS_CLIPCHILDREN,
 		0, 0, 0, 0, 0, 0, inst)
 	if w.hwnd == 0 {
 		return windows.GetLastError()
@@ -118,7 +142,7 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	case winapi.WM_ACTIVATE:
 		if winapi.LoWord(wparam) == winapi.WA_INACTIVE {
 			// Fecha ao clicar fora, como o popover "transient" do macOS.
-			if winapi.IsWindowVisible(hwnd) && !w.busy {
+			if winapi.IsWindowVisible(hwnd) && !w.busy && !w.modal {
 				w.hide()
 			}
 		} else {
@@ -131,7 +155,7 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		case id == winapi.IDOK: // Enter
 			w.submit()
 		case id == winapi.IDCANCEL: // Esc
-			w.hide()
+			w.escape()
 		case id >= editID0 && id < editID0+uint16(len(w.edits)):
 			w.core.Touch() // digitando
 		}
@@ -139,25 +163,48 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 
 	case winapi.WM_KEYDOWN:
 		if wparam == winapi.VK_ESCAPE {
-			w.hide()
+			w.escape()
 		}
 		return 0
 
 	case winapi.WM_MOUSEMOVE:
 		w.core.Touch()
-		w.hover = w.buttonAt(winapi.GetXParam(lparam), winapi.GetYParam(lparam))
+		if !w.tracking {
+			winapi.TrackMouseLeave(hwnd)
+			w.tracking = true
+		}
+		i, aux := w.hit(winapi.GetXParam(lparam), winapi.GetYParam(lparam))
+		if i != w.hoverIdx || aux != w.hoverAux {
+			w.hoverIdx, w.hoverAux = i, aux
+			winapi.InvalidateRect(hwnd)
+		}
+		return 0
+
+	case winapi.WM_MOUSELEAVE:
+		w.tracking = false
+		if w.hoverIdx != -1 {
+			w.hoverIdx = -1
+			winapi.InvalidateRect(hwnd)
+		}
 		return 0
 
 	case winapi.WM_SETCURSOR:
-		if wparam == hwnd && w.hover {
+		if wparam == hwnd && w.hoverIdx >= 0 {
 			winapi.SetHandCursor()
 			return 1
 		}
 
 	case winapi.WM_LBUTTONUP:
 		w.core.Touch()
-		if w.buttonAt(winapi.GetXParam(lparam), winapi.GetYParam(lparam)) {
-			w.submit()
+		w.click(winapi.GetXParam(lparam), winapi.GetYParam(lparam))
+		return 0
+
+	case winapi.WM_MOUSEWHEEL:
+		if w.listRect.Bottom > w.listRect.Top {
+			delta := int32(int16(winapi.HiWord(wparam)))
+			w.scroll -= delta * w.px(rowH) / 120
+			w.hoverIdx = -1
+			w.refresh()
 		}
 		return 0
 
@@ -167,8 +214,20 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		return w.inputBrush
 
 	case winapi.WM_TIMER:
-		if wparam == timerAutoLock && w.core.CheckAutoLock() {
-			w.refresh()
+		switch wparam {
+		case timerAutoLock:
+			if w.core.CheckAutoLock() {
+				w.lock()
+			}
+		case timerTick:
+			w.tick()
+		case timerCopied:
+			winapi.KillTimer(hwnd, timerCopied)
+			winapi.InvalidateRect(hwnd)
+		case timerClipboard:
+			winapi.KillTimer(hwnd, timerClipboard)
+			winapi.ClearClipboardIf(hwnd, w.clipSeq)
+			w.clipSeq = 0
 		}
 		return 0
 
@@ -205,6 +264,7 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		return 0
 
 	case winapi.WM_DESTROY:
+		winapi.ClearClipboardIf(hwnd, w.clipSeq)
 		w.core.Lock()
 		w.removeTrayIcon()
 		winapi.PostQuitMessage(0)
@@ -218,9 +278,24 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	return winapi.DefWindowProc(hwnd, msg, wparam, lparam)
 }
 
+// escape volta de Removidos para a lista; na lista, fecha o painel.
+func (w *Window) escape() {
+	if w.core.State() == app.Unlocked && w.view == viewRemoved {
+		w.view, w.scroll = viewList, 0
+		w.refresh()
+		return
+	}
+	w.hide()
+}
+
 func (w *Window) lock() {
 	w.core.Lock()
-	w.errMsg = ""
+	winapi.ClearClipboardIf(w.hwnd, w.clipSeq) // não deixar um código para trás
+	w.clipSeq = 0
+	w.errMsg, w.status, w.confirmID = "", "", ""
+	w.view, w.scroll = viewList, 0
+	clear(w.copied)
+	winapi.KillTimer(w.hwnd, timerTick)
 	w.refresh()
 }
 
@@ -285,10 +360,12 @@ func (w *Window) removeTrayIcon() {
 func (w *Window) showMenu(x, y int32) {
 	m := winapi.CreatePopupMenu()
 	defer winapi.DestroyMenu(m)
+	unlocked := w.core.State() == app.Unlocked
 	winapi.AppendMenu(m, winapi.MF_STRING|winapi.MF_GRAYED, 0, "WinAuthenticator")
 	winapi.AppendMenu(m, winapi.MF_SEPARATOR, 0, "")
 	winapi.AppendMenu(m, winapi.MF_STRING, cmdOpen, "Abrir")
-	if w.core.State() == app.Unlocked {
+	if unlocked {
+		winapi.AppendMenu(m, winapi.MF_STRING, cmdImport, "Importar QR code…")
 		winapi.AppendMenu(m, winapi.MF_STRING, cmdLock, "Bloquear agora")
 	}
 	winapi.AppendMenu(m, winapi.MF_SEPARATOR, 0, "")
@@ -302,6 +379,9 @@ func (w *Window) showMenu(x, y int32) {
 	switch id {
 	case cmdOpen:
 		w.show()
+	case cmdImport:
+		w.show()
+		w.importFile()
 	case cmdLock:
 		w.lock()
 	case cmdQuit:
@@ -326,8 +406,10 @@ func (w *Window) toggle() {
 
 func (w *Window) hide() {
 	winapi.ShowWindow(w.hwnd, winapi.SW_HIDE)
+	winapi.KillTimer(w.hwnd, timerTick) // não gasta CPU com o painel fechado
 	w.clearEdits()
-	w.errMsg = ""
+	w.errMsg, w.status, w.confirmID = "", "", ""
+	w.view, w.scroll, w.hoverIdx = viewList, 0, -1
 	w.lastHide = time.Now()
 }
 
@@ -351,6 +433,7 @@ func (w *Window) show() {
 	if dpi := winapi.MonitorDPI(mon); dpi != w.dpi {
 		w.setDPI(dpi)
 	}
+	w.maxH = mi.Work.Height() * 3 / 4
 
 	hdc := winapi.GetDC(w.hwnd)
 	w.layout(hdc)
@@ -363,6 +446,9 @@ func (w *Window) show() {
 	winapi.SetForegroundWindow(w.hwnd)
 	winapi.InvalidateRect(w.hwnd)
 	w.focusFirstEdit()
+	if w.core.State() == app.Unlocked {
+		winapi.SetTimer(w.hwnd, timerTick, 1000)
+	}
 }
 
 // placePanel posiciona o painel colado na barra de tarefas, perto do ícone,

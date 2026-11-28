@@ -16,6 +16,7 @@ func TestStructSizes(t *testing.T) {
 		"MONITORINFO":          {unsafe.Sizeof(MONITORINFO{}), 40},
 		"BITMAPINFOHEADER":     {unsafe.Sizeof(BITMAPINFOHEADER{}), 40},
 		"ICONINFO":             {unsafe.Sizeof(ICONINFO{}), 32},
+		"OPENFILENAMEW":        {unsafe.Sizeof(OPENFILENAMEW{}), 152},
 	}
 	for name, c := range cases {
 		if c[0] != c[1] {

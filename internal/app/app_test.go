@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,46 @@ import (
 var pw = []byte("senha forte 123")
 
 func entry(name string) otp.Entry {
-	return otp.Entry{ID: name, Issuer: name, Secret: "JBSWY3DPEHPK3PXP", Type: otp.TOTP, Algorithm: otp.SHA1, Digits: 6, Period: 30}
+	secret := otp.Base32Encode([]byte("segredo de " + name)) // cada conta com a sua chave
+	return otp.Entry{ID: name, Issuer: name, Secret: secret, Type: otp.TOTP, Algorithm: otp.SHA1, Digits: 6, Period: 30}
+}
+
+func TestAddSkipsDuplicates(t *testing.T) {
+	a, _ := newApp(t)
+	_ = a.Create(pw, pw)
+
+	if n, err := a.Add([]otp.Entry{entry("A"), entry("B")}); n != 2 || err != nil {
+		t.Fatalf("got %d %v", n, err)
+	}
+	// Mesma chave escrita de outro jeito (minúsculas, espaços) conta como repetida.
+	dup := entry("A")
+	dup.Issuer = "Outro nome"
+	dup.Secret = strings.ToLower(dup.Secret[:4]) + " " + dup.Secret[4:]
+	if n, err := a.Add([]otp.Entry{dup, entry("C")}); n != 1 || err != nil {
+		t.Fatalf("deveria adicionar só a C: %d %v", n, err)
+	}
+	if names(a.Active()) != "ABC" {
+		t.Fatalf("got %s", names(a.Active()))
+	}
+	// Contas em Removidos também contam (para não duplicar ao restaurar).
+	_ = a.Archive(1)
+	if _, err := a.Add([]otp.Entry{entry("B")}); !errors.Is(err, ErrAlreadyRegistered) {
+		t.Fatalf("B está em Removidos, deveria recusar: %v", err)
+	}
+}
+
+func TestCopyableCode(t *testing.T) {
+	a, clock := newApp(t)
+	_ = a.Create(pw, pw)
+	_, _ = a.Add([]otp.Entry{entry("A")})
+	code, err := a.CopyableCode(0)
+	want, _ := otp.Generate(entry("A"), *clock)
+	if err != nil || code != want || len(code) != 6 {
+		t.Fatalf("got %q (%v), want %q", code, err, want)
+	}
+	if _, err := a.CopyableCode(5); !errors.Is(err, ErrIndex) {
+		t.Fatal("índice inválido deveria falhar")
+	}
 }
 
 // newApp cria um app com cofre temporário e relógio controlado.
@@ -43,7 +83,7 @@ func TestFirstUseFlow(t *testing.T) {
 	if err := a.Create(pw, pw); err != nil || a.State() != Unlocked {
 		t.Fatalf("criar: %v, estado %v", err, a.State())
 	}
-	if err := a.Add([]otp.Entry{entry("GitHub")}); err != nil {
+	if _, err := a.Add([]otp.Entry{entry("GitHub")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -51,7 +91,7 @@ func TestFirstUseFlow(t *testing.T) {
 	if a.State() != Locked || len(a.Active()) != 0 {
 		t.Fatal("bloquear deveria esconder as contas")
 	}
-	if err := a.Add([]otp.Entry{entry("X")}); !errors.Is(err, ErrNotOpen) {
+	if _, err := a.Add([]otp.Entry{entry("X")}); !errors.Is(err, ErrNotOpen) {
 		t.Fatal("não pode alterar o cofre bloqueado")
 	}
 	if err := a.Unlock([]byte("senha errada 1")); !errors.Is(err, store.ErrWrongPassword) || a.State() != Locked {
@@ -65,7 +105,7 @@ func TestFirstUseFlow(t *testing.T) {
 func TestReopenFromDisk(t *testing.T) {
 	a, _ := newApp(t)
 	_ = a.Create(pw, pw)
-	_ = a.Add([]otp.Entry{entry("A"), entry("B")})
+	_, _ = a.Add([]otp.Entry{entry("A"), entry("B")})
 
 	b, err := New(a.store) // como se o app tivesse sido reiniciado
 	if err != nil || b.State() != Locked {
@@ -98,7 +138,7 @@ func TestAutoLock(t *testing.T) {
 func TestArchiveRestoreDelete(t *testing.T) {
 	a, _ := newApp(t)
 	_ = a.Create(pw, pw)
-	_ = a.Add([]otp.Entry{entry("A"), entry("B"), entry("C")})
+	_, _ = a.Add([]otp.Entry{entry("A"), entry("B"), entry("C")})
 
 	if err := a.Archive(1); err != nil {
 		t.Fatal(err)
