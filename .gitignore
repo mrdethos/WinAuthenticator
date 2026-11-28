@@ -1,0 +1,5 @@
+*.exe
+*.dat
+*.tmp
+/dist/
+*.png
