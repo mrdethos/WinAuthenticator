@@ -14,6 +14,10 @@ type theme struct {
 	subtle     uint32
 	accent     uint32
 	danger     uint32
+	buttonText uint32
+	inputBg    uint32
+	border     uint32
+	frame      uint32
 }
 
 var (
@@ -24,6 +28,10 @@ var (
 		subtle:     winapi.RGB(0xA0, 0xA0, 0xA0),
 		accent:     winapi.RGB(0x60, 0xCD, 0xFF),
 		danger:     winapi.RGB(0xFF, 0x6B, 0x6B),
+		buttonText: winapi.RGB(0x00, 0x00, 0x00),
+		inputBg:    winapi.RGB(0x2D, 0x2D, 0x2D),
+		border:     winapi.RGB(0x55, 0x55, 0x55),
+		frame:      winapi.RGB(0x3A, 0x3A, 0x3A),
 	}
 	lightTheme = theme{
 		background: winapi.RGB(0xF3, 0xF3, 0xF3),
@@ -31,6 +39,10 @@ var (
 		subtle:     winapi.RGB(0x60, 0x60, 0x60),
 		accent:     winapi.RGB(0x00, 0x5F, 0xB8),
 		danger:     winapi.RGB(0xC4, 0x2B, 0x1C),
+		buttonText: winapi.RGB(0xFF, 0xFF, 0xFF),
+		inputBg:    winapi.RGB(0xFF, 0xFF, 0xFF),
+		border:     winapi.RGB(0xC0, 0xC0, 0xC0),
+		frame:      winapi.RGB(0xD0, 0xD0, 0xD0),
 	}
 )
 

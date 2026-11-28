@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/mrdethos/WinAuthenticator/internal/app"
 	"github.com/mrdethos/WinAuthenticator/internal/winapi"
 )
 
@@ -18,15 +19,19 @@ const (
 	MsgShow = winapi.WM_APP + 2 // outra instância pediu para abrir o painel
 
 	cmdOpen = 100
-	cmdQuit = 101
+	cmdLock = 101
+	cmdQuit = 102
 
-	// Tamanho do painel em pixels "lógicos" (100% de escala).
-	panelW = 320
-	panelH = 200
-	margin = 12
+	editID0 = 10 // IDs dos campos de texto
+
+	timerAutoLock   = 1
+	autoLockCheckMs = 15_000
 )
 
-type App struct {
+// Window é o painel + ícone da bandeja.
+type Window struct {
+	core *app.App
+
 	hwnd           uintptr
 	icon           uintptr
 	taskbarCreated uint32
@@ -34,19 +39,27 @@ type App struct {
 	dpi            uint32
 	fontTitle      uintptr
 	fontBody       uintptr
-	lastHide       time.Time
+	inputBrush     uintptr
+	edits          [2]uintptr
+
+	elems    []elem
+	height   int32
+	errMsg   string
+	busy     bool
+	hover    bool
+	lastHide time.Time
 }
 
 // Run cria o ícone e o painel e fica processando mensagens até o usuário sair.
 // Precisa rodar na thread principal travada (runtime.LockOSThread).
-func Run(showAtStart bool) error {
+func Run(core *app.App, showAtStart bool) error {
 	winapi.SetDpiAwarePerMonitorV2()
 
-	a := &App{th: appTheme()}
+	w := &Window{core: core, th: appTheme()}
 	inst := winapi.ModuleHandle()
 	wc := winapi.WNDCLASSEXW{
 		Style:     winapi.CS_DROPSHADOW,
-		WndProc:   winapi.NewCallback(a.wndProc),
+		WndProc:   winapi.NewCallback(w.wndProc),
 		Instance:  inst,
 		Cursor:    winapi.LoadArrowCursor(),
 		ClassName: winapi.Str(ClassName),
@@ -54,91 +67,166 @@ func Run(showAtStart bool) error {
 	if winapi.RegisterClassEx(&wc) == 0 {
 		return windows.GetLastError()
 	}
-	a.hwnd = winapi.CreateWindowEx(winapi.WS_EX_TOOLWINDOW|winapi.WS_EX_TOPMOST,
+	w.hwnd = winapi.CreateWindowEx(winapi.WS_EX_TOOLWINDOW|winapi.WS_EX_TOPMOST,
 		winapi.Str(ClassName), winapi.Str("WinAuthenticator"), winapi.WS_POPUP,
 		0, 0, 0, 0, 0, 0, inst)
-	if a.hwnd == 0 {
+	if w.hwnd == 0 {
 		return windows.GetLastError()
 	}
-	winapi.SetRoundedCorners(a.hwnd)
-	a.setDPI(winapi.SystemDPI())
+	winapi.SetRoundedCorners(w.hwnd)
+
+	for i := range w.edits {
+		w.edits[i] = winapi.CreateWindowEx(0, winapi.Str("EDIT"), nil,
+			winapi.WS_CHILD|winapi.WS_TABSTOP|winapi.ES_PASSWORD|winapi.ES_AUTOHSCROLL,
+			0, 0, 0, 0, w.hwnd, uintptr(editID0+i), inst)
+		winapi.SendMessage(w.edits[i], winapi.EM_SETPASSWORDCHAR, '●', 0)
+		winapi.SendMessage(w.edits[i], winapi.EM_SETLIMITTEXT, 256, 0)
+	}
+	w.setDPI(winapi.SystemDPI())
+	w.setTheme(appTheme())
 
 	// O Explorer avisa com esta mensagem quando a barra de tarefas é recriada
 	// (ex.: Explorer reiniciado); aí o ícone precisa ser adicionado de novo.
-	a.taskbarCreated = winapi.RegisterWindowMessage("TaskbarCreated")
-	a.addTrayIcon()
+	w.taskbarCreated = winapi.RegisterWindowMessage("TaskbarCreated")
+	w.addTrayIcon()
+
+	winapi.RegisterSessionNotification(w.hwnd) // aviso de Win+L
+	winapi.SetTimer(w.hwnd, timerAutoLock, autoLockCheckMs)
 
 	if showAtStart {
-		a.show()
+		w.show()
 	}
-	winapi.RunMessageLoop()
+	winapi.RunDialogLoop(w.hwnd)
 	return nil
 }
 
-func (a *App) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	switch msg {
 	case msgTray:
 		switch winapi.LoWord(lparam) {
 		case winapi.NIN_SELECT, winapi.NIN_KEYSELECT: // clique esquerdo / Enter no ícone
-			a.toggle()
+			w.toggle()
 		case winapi.WM_CONTEXTMENU: // clique direito / Shift+F10
-			a.showMenu(winapi.GetXParam(wparam), winapi.GetYParam(wparam))
+			w.showMenu(winapi.GetXParam(wparam), winapi.GetYParam(wparam))
 		}
 		return 0
 
 	case MsgShow:
-		a.show()
+		w.show()
 		return 0
 
 	case winapi.WM_ACTIVATE:
-		// Fecha ao clicar fora, como o popover "transient" do macOS.
-		if winapi.LoWord(wparam) == winapi.WA_INACTIVE && winapi.IsWindowVisible(hwnd) {
-			a.hide()
+		if winapi.LoWord(wparam) == winapi.WA_INACTIVE {
+			// Fecha ao clicar fora, como o popover "transient" do macOS.
+			if winapi.IsWindowVisible(hwnd) && !w.busy {
+				w.hide()
+			}
+		} else {
+			w.focusFirstEdit()
+		}
+		return 0
+
+	case winapi.WM_COMMAND:
+		switch id := winapi.LoWord(wparam); {
+		case id == winapi.IDOK: // Enter
+			w.submit()
+		case id == winapi.IDCANCEL: // Esc
+			w.hide()
+		case id >= editID0 && id < editID0+uint16(len(w.edits)):
+			w.core.Touch() // digitando
 		}
 		return 0
 
 	case winapi.WM_KEYDOWN:
 		if wparam == winapi.VK_ESCAPE {
-			a.hide()
+			w.hide()
 		}
 		return 0
+
+	case winapi.WM_MOUSEMOVE:
+		w.core.Touch()
+		w.hover = w.buttonAt(winapi.GetXParam(lparam), winapi.GetYParam(lparam))
+		return 0
+
+	case winapi.WM_SETCURSOR:
+		if wparam == hwnd && w.hover {
+			winapi.SetHandCursor()
+			return 1
+		}
+
+	case winapi.WM_LBUTTONUP:
+		w.core.Touch()
+		if w.buttonAt(winapi.GetXParam(lparam), winapi.GetYParam(lparam)) {
+			w.submit()
+		}
+		return 0
+
+	case winapi.WM_CTLCOLOREDIT:
+		winapi.SetTextColor(wparam, w.th.text)
+		winapi.SetBkColor(wparam, w.th.inputBg)
+		return w.inputBrush
+
+	case winapi.WM_TIMER:
+		if wparam == timerAutoLock && w.core.CheckAutoLock() {
+			w.refresh()
+		}
+		return 0
+
+	case winapi.WM_WTSSESSION_CHANGE:
+		if wparam == winapi.WTS_SESSION_LOCK {
+			w.lock()
+		}
+		return 0
+
+	case winapi.WM_POWERBROADCAST:
+		if wparam == winapi.PBT_APMSUSPEND {
+			w.lock()
+		}
+		return 1
 
 	case winapi.WM_ERASEBKGND:
 		return 1 // o WM_PAINT pinta tudo; evita piscar
 
 	case winapi.WM_PAINT:
-		a.paint(hwnd)
+		w.paint(hwnd)
 		return 0
 
 	case winapi.WM_SETTINGCHANGE:
 		if winapi.StringAt(lparam) == "ImmersiveColorSet" {
-			a.th = appTheme()
-			a.updateTrayIcon()
+			w.setTheme(appTheme())
+			w.updateTrayIcon()
 			winapi.InvalidateRect(hwnd)
 		}
 		return 0
 
 	case winapi.WM_DPICHANGED:
-		a.setDPI(uint32(winapi.LoWord(wparam)))
-		winapi.InvalidateRect(hwnd)
+		w.setDPI(uint32(winapi.LoWord(wparam)))
+		w.refresh()
 		return 0
 
 	case winapi.WM_DESTROY:
-		a.removeTrayIcon()
+		w.core.Lock()
+		w.removeTrayIcon()
 		winapi.PostQuitMessage(0)
 		return 0
 	}
 
-	if a.taskbarCreated != 0 && uint32(msg) == a.taskbarCreated {
-		a.addTrayIcon()
+	if w.taskbarCreated != 0 && uint32(msg) == w.taskbarCreated {
+		w.addTrayIcon()
 		return 0
 	}
 	return winapi.DefWindowProc(hwnd, msg, wparam, lparam)
 }
 
+func (w *Window) lock() {
+	w.core.Lock()
+	w.errMsg = ""
+	w.refresh()
+}
+
 // --- Ícone da bandeja ---
 
-func (a *App) makeIcon() uintptr {
+func (w *Window) makeIcon() uintptr {
 	dpi := winapi.SystemDPI()
 	size := winapi.SmallIconSize(dpi)
 	var c byte = 0xFF // branco na barra escura (padrão do Windows 10)
@@ -148,36 +236,36 @@ func (a *App) makeIcon() uintptr {
 	return winapi.CreateIconFromBGRA(lockIconBGRA(size, c, c, c), size)
 }
 
-func (a *App) trayData() winapi.NOTIFYICONDATAW {
+func (w *Window) trayData() winapi.NOTIFYICONDATAW {
 	nid := winapi.NOTIFYICONDATAW{
-		Wnd:             a.hwnd,
+		Wnd:             w.hwnd,
 		ID:              trayID,
 		Flags:           winapi.NIF_MESSAGE | winapi.NIF_ICON | winapi.NIF_TIP | winapi.NIF_SHOWTIP,
 		CallbackMessage: msgTray,
-		Icon:            a.icon,
+		Icon:            w.icon,
 	}
 	tip, _ := windows.UTF16FromString("WinAuthenticator")
 	copy(nid.Tip[:], tip)
 	return nid
 }
 
-func (a *App) addTrayIcon() {
-	if a.icon == 0 {
-		a.icon = a.makeIcon()
+func (w *Window) addTrayIcon() {
+	if w.icon == 0 {
+		w.icon = w.makeIcon()
 	}
-	nid := a.trayData()
+	nid := w.trayData()
 	winapi.ShellNotifyIcon(winapi.NIM_DELETE, &nid) // caso já exista (TaskbarCreated)
-	nid = a.trayData()
+	nid = w.trayData()
 	if winapi.ShellNotifyIcon(winapi.NIM_ADD, &nid) {
 		nid.Version = winapi.NOTIFYICON_VERSION_4
 		winapi.ShellNotifyIcon(winapi.NIM_SETVERSION, &nid)
 	}
 }
 
-func (a *App) updateTrayIcon() {
-	old := a.icon
-	a.icon = a.makeIcon()
-	nid := a.trayData()
+func (w *Window) updateTrayIcon() {
+	old := w.icon
+	w.icon = w.makeIcon()
+	nid := w.trayData()
 	nid.Flags = winapi.NIF_ICON
 	winapi.ShellNotifyIcon(winapi.NIM_MODIFY, &nid)
 	if old != 0 {
@@ -185,58 +273,74 @@ func (a *App) updateTrayIcon() {
 	}
 }
 
-func (a *App) removeTrayIcon() {
-	nid := a.trayData()
+func (w *Window) removeTrayIcon() {
+	nid := w.trayData()
 	winapi.ShellNotifyIcon(winapi.NIM_DELETE, &nid)
-	if a.icon != 0 {
-		winapi.DestroyIcon(a.icon)
-		a.icon = 0
+	if w.icon != 0 {
+		winapi.DestroyIcon(w.icon)
+		w.icon = 0
 	}
 }
 
-func (a *App) showMenu(x, y int32) {
+func (w *Window) showMenu(x, y int32) {
 	m := winapi.CreatePopupMenu()
 	defer winapi.DestroyMenu(m)
 	winapi.AppendMenu(m, winapi.MF_STRING|winapi.MF_GRAYED, 0, "WinAuthenticator")
 	winapi.AppendMenu(m, winapi.MF_SEPARATOR, 0, "")
 	winapi.AppendMenu(m, winapi.MF_STRING, cmdOpen, "Abrir")
+	if w.core.State() == app.Unlocked {
+		winapi.AppendMenu(m, winapi.MF_STRING, cmdLock, "Bloquear agora")
+	}
+	winapi.AppendMenu(m, winapi.MF_SEPARATOR, 0, "")
 	winapi.AppendMenu(m, winapi.MF_STRING, cmdQuit, "Sair do WinAuthenticator")
 
 	// Sem isto o menu não fecha ao clicar fora (comportamento documentado do Windows).
-	winapi.SetForegroundWindow(a.hwnd)
-	id := winapi.TrackPopupMenu(m, x, y, a.hwnd)
-	winapi.PostMessage(a.hwnd, winapi.WM_NULL, 0, 0)
+	winapi.SetForegroundWindow(w.hwnd)
+	id := winapi.TrackPopupMenu(m, x, y, w.hwnd)
+	winapi.PostMessage(w.hwnd, winapi.WM_NULL, 0, 0)
 
 	switch id {
 	case cmdOpen:
-		a.show()
+		w.show()
+	case cmdLock:
+		w.lock()
 	case cmdQuit:
-		winapi.DestroyWindow(a.hwnd)
+		winapi.DestroyWindow(w.hwnd)
 	}
 }
 
-// --- Painel ---
+// --- Posição do painel ---
 
-func (a *App) toggle() {
-	if winapi.IsWindowVisible(a.hwnd) {
-		a.hide()
+func (w *Window) toggle() {
+	if winapi.IsWindowVisible(w.hwnd) {
+		w.hide()
 		return
 	}
 	// Clicar no ícone com o painel aberto primeiro tira o foco do painel
 	// (que fecha) e só depois chega o clique. Sem esta checagem ele reabriria.
-	if time.Since(a.lastHide) < 300*time.Millisecond {
+	if time.Since(w.lastHide) < 300*time.Millisecond {
 		return
 	}
-	a.show()
+	w.show()
 }
 
-func (a *App) hide() {
-	winapi.ShowWindow(a.hwnd, winapi.SW_HIDE)
-	a.lastHide = time.Now()
+func (w *Window) hide() {
+	winapi.ShowWindow(w.hwnd, winapi.SW_HIDE)
+	w.clearEdits()
+	w.errMsg = ""
+	w.lastHide = time.Now()
 }
 
-func (a *App) show() {
-	anchor, ok := winapi.NotifyIconRect(a.hwnd, trayID)
+// refresh refaz o layout se o painel estiver aberto (ex.: mudou de tela).
+func (w *Window) refresh() {
+	if winapi.IsWindowVisible(w.hwnd) {
+		w.show()
+	}
+}
+
+func (w *Window) show() {
+	w.core.Touch()
+	anchor, ok := winapi.NotifyIconRect(w.hwnd, trayID)
 	if !ok {
 		p := winapi.GetCursorPos()
 		anchor = winapi.RECT{Left: p.X, Top: p.Y, Right: p.X + 1, Bottom: p.Y + 1}
@@ -244,16 +348,21 @@ func (a *App) show() {
 	center := winapi.POINT{X: (anchor.Left + anchor.Right) / 2, Y: (anchor.Top + anchor.Bottom) / 2}
 	mon := winapi.MonitorFromPoint(center)
 	mi := winapi.GetMonitorInfo(mon)
-	if dpi := winapi.MonitorDPI(mon); dpi != a.dpi {
-		a.setDPI(dpi)
+	if dpi := winapi.MonitorDPI(mon); dpi != w.dpi {
+		w.setDPI(dpi)
 	}
 
-	w, h, m := a.px(panelW), a.px(panelH), a.px(margin)
-	x, y := placePanel(anchor, center, mi.Work, mi.Monitor, w, h, m)
+	hdc := winapi.GetDC(w.hwnd)
+	w.layout(hdc)
+	winapi.ReleaseDC(w.hwnd, hdc)
 
-	winapi.SetWindowPos(a.hwnd, winapi.HWND_TOPMOST, x, y, w, h, winapi.SWP_SHOWWINDOW)
-	winapi.SetForegroundWindow(a.hwnd)
-	winapi.InvalidateRect(a.hwnd)
+	width, height, m := w.px(panelW), w.height, w.px(margin)
+	x, y := placePanel(anchor, center, mi.Work, mi.Monitor, width, height, m)
+
+	winapi.SetWindowPos(w.hwnd, winapi.HWND_TOPMOST, x, y, width, height, winapi.SWP_SHOWWINDOW)
+	winapi.SetForegroundWindow(w.hwnd)
+	winapi.InvalidateRect(w.hwnd)
+	w.focusFirstEdit()
 }
 
 // placePanel posiciona o painel colado na barra de tarefas, perto do ícone,
@@ -281,58 +390,4 @@ func clamp(v, lo, hi int32) int32 {
 		return lo
 	}
 	return max(lo, min(v, hi))
-}
-
-// px converte pixels lógicos (100%) para a escala do monitor atual.
-func (a *App) px(v int32) int32 { return v * int32(a.dpi) / 96 }
-
-func (a *App) setDPI(dpi uint32) {
-	a.dpi = dpi
-	for _, f := range []uintptr{a.fontTitle, a.fontBody} {
-		if f != 0 {
-			winapi.DeleteObject(f)
-		}
-	}
-	a.fontTitle = winapi.CreateFont(a.px(16), winapi.FW_SEMIBOLD, "Segoe UI")
-	a.fontBody = winapi.CreateFont(a.px(13), winapi.FW_NORMAL, "Segoe UI")
-}
-
-func (a *App) paint(hwnd uintptr) {
-	var ps winapi.PAINTSTRUCT
-	hdc := winapi.BeginPaint(hwnd, &ps)
-	defer winapi.EndPaint(hwnd, &ps)
-
-	rc := winapi.GetClientRect(hwnd)
-	fill(hdc, rc, a.th.background)
-	// Borda de 1 px: no Windows 10 não há cantos arredondados nem borda do sistema.
-	border := winapi.RGB(0x3A, 0x3A, 0x3A)
-	if !a.th.dark {
-		border = winapi.RGB(0xD0, 0xD0, 0xD0)
-	}
-	fill(hdc, winapi.RECT{Left: 0, Top: 0, Right: rc.Right, Bottom: 1}, border)
-	fill(hdc, winapi.RECT{Left: 0, Top: rc.Bottom - 1, Right: rc.Right, Bottom: rc.Bottom}, border)
-	fill(hdc, winapi.RECT{Left: 0, Top: 0, Right: 1, Bottom: rc.Bottom}, border)
-	fill(hdc, winapi.RECT{Left: rc.Right - 1, Top: 0, Right: rc.Right, Bottom: rc.Bottom}, border)
-
-	winapi.SetBkModeTransparent(hdc)
-	pad := a.px(16)
-
-	old := winapi.SelectObject(hdc, a.fontTitle)
-	winapi.SetTextColor(hdc, a.th.text)
-	title := winapi.RECT{Left: pad, Top: pad, Right: rc.Right - pad, Bottom: pad + a.px(24)}
-	winapi.DrawText(hdc, "WinAuthenticator", &title, winapi.DT_SINGLELINE|winapi.DT_NOPREFIX)
-
-	winapi.SelectObject(hdc, a.fontBody)
-	winapi.SetTextColor(hdc, a.th.subtle)
-	body := winapi.RECT{Left: pad, Top: title.Bottom + a.px(12), Right: rc.Right - pad, Bottom: rc.Bottom - pad}
-	winapi.DrawText(hdc, "Os seus códigos vão aparecer aqui.\n\nFase 1: ícone na bandeja e painel. "+
-		"Clique fora ou aperte Esc para fechar; botão direito no ícone abre o menu.",
-		&body, winapi.DT_WORDBREAK|winapi.DT_NOPREFIX)
-	winapi.SelectObject(hdc, old)
-}
-
-func fill(hdc uintptr, r winapi.RECT, color uint32) {
-	b := winapi.CreateSolidBrush(color)
-	winapi.FillRect(hdc, &r, b)
-	winapi.DeleteObject(b)
 }

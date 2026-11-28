@@ -95,7 +95,7 @@ Testes automáticos garantem que a memória do Argon2id é devolvida ao Windows 
 - [x] Armazenamento criptografado com senha mestra
 - [x] Versão de terminal
 - [x] Ícone na bandeja e painel (tema claro/escuro, multimonitor, DPI, instância única)
-- [ ] Tela de senha e bloqueio automático após 5 minutos ou ao bloquear o Windows
+- [x] Tela de senha e bloqueio automático após 5 minutos ou ao bloquear o Windows
 - [ ] Códigos no painel com contagem regressiva
 - [ ] Copiar código com proteção do histórico da área de transferência e limpeza após 30 s
 - [ ] Atalho global configurável

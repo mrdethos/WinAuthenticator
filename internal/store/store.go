@@ -297,3 +297,7 @@ func wipe(b []byte) {
 		b[i] = 0
 	}
 }
+
+// UseFastKDFForTests troca o Argon2id por parâmetros leves. Só para testes de
+// outros pacotes; o app nunca chama isto.
+func UseFastKDFForTests() { defaultParams = kdfParams{Time: 1, Memory: 8 * 1024, Threads: 1} }
