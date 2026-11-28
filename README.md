@@ -1,0 +1,105 @@
+# WinAuthenticator
+
+Autenticador 2FA minimalista para a bandeja do sistema do Windows, escrito em **Go**.
+
+Port para Windows do [MacAuthenticator](https://github.com/wassupandre/MacAuthenticator), de [@wassupandre](https://github.com/wassupandre), que é escrito em Swift para a barra de menus do macOS.
+
+> 🚧 Em desenvolvimento: o núcleo (OTP, importação e cofre com senha mestra) já funciona e tem testes; a interface na bandeja está sendo construída em fases (veja o [Roadmap](#roadmap)). Enquanto isso, dá para usar tudo pela versão de terminal.
+
+## Funcionalidades
+
+- **TOTP** e **HOTP** (RFC 6238 / RFC 4226) com `SHA-1`, `SHA-256` e `SHA-512`
+- Chaves em **Base32** e **Hexadecimal**
+- **Steam Guard** (5 caracteres) e **Battle.net** (8 dígitos)
+- Importação de QR code a partir de imagem (PNG, JPG, GIF, BMP, WebP)
+- URIs `otpauth://` e **exportação em lote do Google Authenticator** (`otpauth-migration://`), com parser Protobuf próprio
+- Cofre protegido por **senha mestra** (Argon2id + AES-256-GCM) e pela **DPAPI** do Windows
+
+## Do macOS para o Windows
+
+| MacAuthenticator (macOS) | WinAuthenticator (Windows) |
+| :--- | :--- |
+| `CryptoKit` (HMAC) | `crypto/hmac`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512` |
+| `CoreImage` (`CIDetector`) | [`gozxing`](https://github.com/makiuchi-d/gozxing) |
+| Keychain (`SecItemAdd`, `WhenUnlockedThisDeviceOnly`) | Senha mestra (Argon2id + AES-256-GCM) + DPAPI (`CryptProtectData`) em `%APPDATA%\WinAuthenticator\vault.dat` |
+| Carbon `RegisterEventHotKey` | Win32 `RegisterHotKey` *(em breve)* |
+| `NSStatusItem` + `NSPopover` | `Shell_NotifyIcon` + janela `WS_POPUP` que fecha ao perder o foco |
+| `NSBezierPath` (ícone vetorial) | Ícone do cadeado desenhado em código, nítido em qualquer escala |
+| `sharingType = .none` | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` *(em breve)* |
+| `org.nspasteboard.ConcealedType` | Formatos `ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory` *(em breve)* |
+| `SMAppService` (início automático) | Chave `HKCU\...\Run` *(em breve)* |
+
+## Segurança
+
+- **100% offline**: sem nenhum código de rede.
+- **Senha mestra**: o Argon2id (256 MiB, 3 passes) transforma a senha numa chave de 256 bits, e o cofre é criptografado com AES-256-GCM. Sem a senha, nem um programa rodando na sua conta lê as chaves. Cada tentativa de senha custa ~0,2 s e 256 MB de RAM, o que deixa a força bruta muito lenta.
+- **DPAPI por fora**: o arquivo também fica preso ao seu usuário do Windows. Copiado para outro PC, ele não abre nem com a senha.
+- **Detecção de adulteração**: o GCM recusa qualquer byte alterado no arquivo.
+- A gravação é atômica e os buffers com segredos são zerados depois do uso.
+- **Limite**: enquanto o cofre está aberto, um malware com acesso à sua conta (keylogger, leitura de memória) ainda pode capturar os dados. Isso vale para qualquer gerenciador de senhas.
+
+## Compilando
+
+Requer Go 1.27+. Sem cgo e sem dependências fora do Go: a interface chama a API do Windows (`user32`, `gdi32`, `shell32`) diretamente.
+
+```powershell
+go test ./...
+
+# App de bandeja (sem janela de console)
+go build -ldflags "-H=windowsgui" -o WinAuthenticator.exe ./cmd/winauthenticator
+
+# Versão de terminal
+go build -o winauth-cli.exe ./cmd/winauth-cli
+```
+
+## Usando
+
+**App de bandeja:** abra o `WinAuthenticator.exe`. O cadeado aparece na bandeja (no Windows 10, novos ícones ficam escondidos na setinha `^`: arraste-o para a barra uma vez). Clique esquerdo abre o painel; clique direito abre o menu. Use `-bandeja` para iniciar sem abrir o painel.
+
+**Versão de terminal:** dê dois cliques no `winauth-cli.exe` (modo interativo) ou arraste uma imagem de QR code para cima dele. Pelo terminal:
+
+```powershell
+.\winauth-cli.exe import qrcode.png   # importa contas de um QR code
+.\winauth-cli.exe list                # códigos atualizando a cada segundo
+.\winauth-cli.exe                     # modo interativo (lista todos os comandos)
+```
+
+## Desempenho
+
+Medido no Windows 10, `go1.27`:
+
+| | RAM |
+| :--- | :--- |
+| App de bandeja, depois de abrir e fechar o painel 20 vezes | ~12,5 MB |
+| Gerando códigos a cada segundo por 5 minutos | ~10,5 MB |
+| Pico ao digitar a senha (Argon2id) | ~265 MB por ~0,2 s, devolvidos em seguida |
+
+Testes automáticos garantem que a memória do Argon2id é devolvida ao Windows e que gerar códigos não acumula memória.
+
+## Estrutura
+
+| Pacote | O que faz |
+| :--- | :--- |
+| `internal/otp` | Base32/Hex, HMAC, Dynamic Truncation, TOTP/HOTP/Steam/Battle.net |
+| `internal/importer` | Leitura de QR code, URIs `otpauth://` e migração do Google Authenticator |
+| `internal/store` | Cofre com senha mestra (Argon2id + AES-GCM) e DPAPI |
+| `internal/winapi` | Chamadas diretas às DLLs do Windows (janelas, desenho, bandeja) |
+| `internal/ui` | Ícone na bandeja, painel e tema claro/escuro |
+| `cmd/winauthenticator` | App de bandeja |
+| `cmd/winauth-cli` | Versão de terminal |
+
+## Roadmap
+
+- [x] Geração de códigos (validada com os vetores de teste das RFCs)
+- [x] Importação por QR code e Google Authenticator
+- [x] Armazenamento criptografado com senha mestra
+- [x] Versão de terminal
+- [x] Ícone na bandeja e painel (tema claro/escuro, multimonitor, DPI, instância única)
+- [ ] Tela de senha e bloqueio automático após 5 minutos ou ao bloquear o Windows
+- [ ] Códigos no painel com contagem regressiva
+- [ ] Copiar código com proteção do histórico da área de transferência e limpeza após 30 s
+- [ ] Atalho global configurável
+- [ ] Arquivo de removidos e reordenação por arrastar
+- [ ] Início automático com o Windows
+- [ ] Multi-idiomas
+- [ ] Ler QR code direto da tela
