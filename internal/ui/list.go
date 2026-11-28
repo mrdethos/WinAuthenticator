@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -417,6 +418,10 @@ func (w *Window) importLink() {
 }
 
 func (w *Window) finishImport(entries []otp.Entry, err error, note string) {
+	// A imagem decodificada (um print de tela cheia são ~8 MB, mais as
+	// estruturas do leitor de QR) virou lixo: devolve essa memória ao Windows
+	// agora, em vez de esperar o coletor do Go fazer isso aos poucos.
+	defer releaseMemory()
 	if err == nil {
 		var n int
 		n, err = w.core.Add(entries)
@@ -477,3 +482,6 @@ func (w *Window) tick() {
 	}
 	winapi.InvalidateRect(w.hwnd)
 }
+
+// releaseMemory devolve ao Windows a memória que o Go não está mais usando.
+func releaseMemory() { debug.FreeOSMemory() }
