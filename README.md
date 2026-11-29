@@ -117,3 +117,7 @@ Memória em uso medida no Windows 10, `go1.27`:
 - [ ] Início automático com o Windows
 - [ ] Multi-idiomas
 - [x] Ler QR code da tela (via print com Win+Shift+S)
+
+## Licença
+
+[MIT](LICENSE). Baseado na ideia e na lógica do [MacAuthenticator](https://github.com/wassupandre/MacAuthenticator), de [@wassupandre](https://github.com/wassupandre); todo o código deste repositório é novo, escrito em Go.
