@@ -31,7 +31,7 @@ Port para Windows do [MacAuthenticator](https://github.com/wassupandre/MacAuthen
 | `sharingType = .none` | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` *(em breve)* |
 | `org.nspasteboard.ConcealedType` / `TransientType` | Formatos `CanIncludeInClipboardHistory`, `CanUploadToCloudClipboard` e `ExcludeClipboardContentFromMonitorProcessing` |
 | `NSOpenPanel` | `GetOpenFileNameW`, mais colar print (`CF_DIB`) da área de transferência |
-| `SMAppService` (início automático) | Chave `HKCU\...\Run` *(em breve)* |
+| `SMAppService` (início automático) | Chave `HKCU\...\Run`, respeitando a desativação feita no Gerenciador de Tarefas |
 
 ## Segurança
 
@@ -59,7 +59,7 @@ go build -o winauth-cli.exe ./cmd/winauth-cli
 
 ## Usando
 
-**App de bandeja:** abra o `WinAuthenticator.exe`. O cadeado aparece na bandeja (no Windows 10, novos ícones ficam escondidos na setinha `^`: arraste-o para a barra uma vez). Clique esquerdo abre o painel; clique direito abre o menu. Use `-bandeja` para iniciar sem abrir o painel.
+**App de bandeja:** abra o `WinAuthenticator.exe`. O cadeado aparece na bandeja (no Windows 10, novos ícones ficam escondidos na setinha `^`: arraste-o para a barra uma vez). Clique esquerdo abre o painel; clique direito abre o menu. Em **Opções**, no rodapé do painel, ficam **Iniciar com o Windows**, **Bloquear agora** e **Sair**. Use `-bandeja` para iniciar sem abrir o painel.
 
 Para adicionar uma conta, use **+ Adicionar conta** no painel. O jeito mais rápido: com o QR code na tela, aperte **Win+Shift+S**, selecione o QR e escolha **Colar print do QR code**.
 
@@ -114,7 +114,7 @@ Memória em uso medida no Windows 10, `go1.27`:
 - [x] Arquivo de removidos (restaurar / excluir com confirmação)
 - [ ] Atalho global configurável
 - [ ] Reordenação por arrastar
-- [ ] Início automático com o Windows
+- [x] Início automático com o Windows (liga/desliga em Opções ou no menu do ícone)
 - [ ] Multi-idiomas
 - [x] Ler QR code da tela (via print com Win+Shift+S)
 

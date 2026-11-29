@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/mrdethos/WinAuthenticator/internal/app"
+	"github.com/mrdethos/WinAuthenticator/internal/autostart"
 	"github.com/mrdethos/WinAuthenticator/internal/winapi"
 )
 
@@ -22,6 +23,7 @@ const (
 	cmdImport = 101
 	cmdLock   = 102
 	cmdQuit   = 103
+	cmdAuto   = 104
 
 	editID0 = 10 // IDs dos campos de texto
 
@@ -373,6 +375,11 @@ func (w *Window) showMenu(x, y int32) {
 		winapi.AppendMenu(m, winapi.MF_STRING, cmdImport, "Importar QR code…")
 		winapi.AppendMenu(m, winapi.MF_STRING, cmdLock, "Bloquear agora")
 	}
+	autoFlags := uint32(winapi.MF_STRING)
+	if autostart.Enabled() {
+		autoFlags |= winapi.MF_CHECKED
+	}
+	winapi.AppendMenu(m, autoFlags, cmdAuto, "Iniciar com o Windows")
 	winapi.AppendMenu(m, winapi.MF_SEPARATOR, 0, "")
 	winapi.AppendMenu(m, winapi.MF_STRING, cmdQuit, "Sair do WinAuthenticator")
 
@@ -389,8 +396,11 @@ func (w *Window) showMenu(x, y int32) {
 		w.importFile()
 	case cmdLock:
 		w.lock()
+	case cmdAuto:
+		w.show()
+		w.toggleAutostart()
 	case cmdQuit:
-		winapi.DestroyWindow(w.hwnd)
+		w.quit()
 	}
 }
 

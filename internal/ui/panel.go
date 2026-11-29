@@ -54,6 +54,18 @@ func inside(r winapi.RECT, x, y int32) bool {
 
 // formScreen descreve as telas de senha conforme o estado do cofre.
 func (w *Window) formScreen() []elem {
+	es := w.formElems()
+	if w.status != "" && time.Now().Before(w.statusUntil) {
+		color := w.th.danger
+		if w.statusOK {
+			color = w.th.success
+		}
+		es = append(es, elem{kind: elStatus, text: w.status, color: color})
+	}
+	return append(es, elem{kind: elLink, text: "Opções", color: w.th.subtle, act: w.showOptionsMenu})
+}
+
+func (w *Window) formElems() []elem {
 	switch w.core.State() {
 	case app.NeedsSetup, app.NeedsMigrate:
 		intro := "Crie uma senha mestra para proteger suas contas. Ela será pedida ao abrir o app e depois de 5 minutos sem uso."
@@ -110,8 +122,10 @@ func (w *Window) layout(hdc uintptr) {
 			winapi.SelectObject(hdc, w.fontTitle)
 			h = winapi.MeasureText(hdc, e.text, width, winapi.DT_WORDBREAK|winapi.DT_NOPREFIX)
 			winapi.SelectObject(hdc, w.fontBody)
-		case elText, elLabel, elNote:
+		case elText, elLabel, elNote, elStatus:
 			h = winapi.MeasureText(hdc, e.text, width, winapi.DT_WORDBREAK|winapi.DT_NOPREFIX)
+		case elLink:
+			h = lineH
 		case elError:
 			h = lineH
 			if e.text != "" {
@@ -123,6 +137,9 @@ func (w *Window) layout(hdc uintptr) {
 			h = w.px(34)
 		}
 		e.rect = winapi.RECT{Left: p, Top: y, Right: p + width, Bottom: y + h}
+		if e.kind == elLink { // link pequeno alinhado à direita
+			e.rect.Left = e.rect.Right - winapi.MeasureWidth(hdc, e.text)
+		}
 		y += h
 
 		if e.kind == elEdit {

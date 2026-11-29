@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/mrdethos/WinAuthenticator/internal/app"
+	"github.com/mrdethos/WinAuthenticator/internal/autostart"
 	"github.com/mrdethos/WinAuthenticator/internal/store"
 	"github.com/mrdethos/WinAuthenticator/internal/ui"
 	"github.com/mrdethos/WinAuthenticator/internal/winapi"
@@ -44,6 +45,10 @@ func main() {
 			winapi.PostMessage(hwnd, ui.MsgShow, 0, 0)
 		}
 		return
+	}
+
+	if exe, err := os.Executable(); err == nil {
+		_ = autostart.Repair(exe)
 	}
 
 	s, err := store.Default()

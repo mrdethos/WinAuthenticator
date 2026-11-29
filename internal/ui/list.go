@@ -148,8 +148,8 @@ func (w *Window) layoutUnlocked(hdc uintptr) {
 		if len(removed) > 0 {
 			link(fmt.Sprintf("Removidos (%d)", len(removed)), w.th.accent, func() { w.view, w.scroll = viewRemoved, 0; w.refresh() })
 		}
-		lw := winapi.MeasureWidth(hdc, "Bloquear")
-		add(elem{kind: elLink, text: "Bloquear", color: w.th.subtle, act: w.lock,
+		lw := winapi.MeasureWidth(hdc, "Opções")
+		add(elem{kind: elLink, text: "Opções", color: w.th.subtle, act: w.showOptionsMenu,
 			rect: winapi.RECT{Left: p + inner - lw, Top: y, Right: p + inner, Bottom: y + lineH}})
 		y += lineH
 	}
