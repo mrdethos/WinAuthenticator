@@ -71,10 +71,11 @@ type Window struct {
 	copied       map[string]time.Time
 	clipSeq      uint32
 
-	busy     bool
-	picking  bool            // a janela de arquivo (processo separado) está aberta
-	pickCh   chan pickResult // resultado dela
-	lastHide time.Time
+	busy         bool
+	picking      bool            // a janela de arquivo (processo separado) está aberta
+	resetConfirm bool            // tela "Começar um cofre novo?" aberta
+	pickCh       chan pickResult // resultado dela
+	lastHide     time.Time
 }
 
 // Run cria o ícone e o painel e fica processando mensagens até o usuário sair.
@@ -287,6 +288,10 @@ func (w *Window) wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 
 // escape volta de Removidos para a lista; na lista, fecha o painel.
 func (w *Window) escape() {
+	if w.resetConfirm {
+		w.cancelReset()
+		return
+	}
 	if w.core.State() == app.Unlocked && w.view == viewRemoved {
 		w.view, w.scroll = viewList, 0
 		w.refresh()
@@ -425,6 +430,7 @@ func (w *Window) hide() {
 	w.clearEdits()
 	w.errMsg, w.status, w.confirmID = "", "", ""
 	w.view, w.scroll, w.hoverIdx = viewList, 0, -1
+	w.resetConfirm = false
 	w.lastHide = time.Now()
 }
 

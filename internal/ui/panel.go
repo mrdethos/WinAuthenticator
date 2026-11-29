@@ -54,6 +54,9 @@ func inside(r winapi.RECT, x, y int32) bool {
 
 // formScreen descreve as telas de senha conforme o estado do cofre.
 func (w *Window) formScreen() []elem {
+	if w.resetConfirm && w.resetAvailable() {
+		return w.resetElems()
+	}
 	es := w.formElems()
 	if w.status != "" && time.Now().Before(w.statusUntil) {
 		color := w.th.danger
@@ -90,6 +93,7 @@ func (w *Window) formElems() []elem {
 			{kind: elEdit, edit: 0},
 			{kind: elError, text: w.errMsg},
 			{kind: elButton, text: "Desbloquear", act: w.submit},
+			{kind: elLink, text: "Esqueci a senha", color: w.th.accent, act: w.askReset},
 		}
 	}
 }
@@ -238,7 +242,11 @@ func (w *Window) drawElem(hdc uintptr, e elem, hovered, auxHover bool, now time.
 		inner := winapi.RECT{Left: e.rect.Left + 1, Top: e.rect.Top + 1, Right: e.rect.Right - 1, Bottom: e.rect.Bottom - 1}
 		winapi.RoundRect(hdc, inner, w.px(8), w.th.inputBg)
 	case elButton:
-		winapi.RoundRect(hdc, e.rect, w.px(8), w.th.accent)
+		bg := w.th.accent
+		if e.color != 0 {
+			bg = e.color
+		}
+		winapi.RoundRect(hdc, e.rect, w.px(8), bg)
 		label := e.text
 		if w.busy {
 			label = "Verificando…"
@@ -318,6 +326,9 @@ func (w *Window) submit() {
 		wipe(p1)
 		wipe(p2)
 	case app.Locked:
+		if w.resetConfirm {
+			return
+		}
 		p := w.readEdit(0)
 		if len(p) == 0 {
 			err = errEmpty

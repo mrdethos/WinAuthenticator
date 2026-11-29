@@ -71,6 +71,14 @@ Para adicionar uma conta, use **+ Adicionar conta** no painel. O jeito mais ráp
 .\winauth-cli.exe                     # modo interativo (lista todos os comandos)
 ```
 
+## Esqueci a senha mestra
+
+Sem a senha mestra não há como abrir o cofre: não existe senha reserva nem porta dos fundos, e é isso que protege as contas.
+
+Na tela de bloqueio, **Esqueci a senha** → **Começar cofre novo** guarda o cofre atual como backup (`%APPDATA%\WinAuthenticator\vault-AAAA-MM-DD-HHMMSS.bak`) e cria um cofre vazio. Nada é apagado. Para recuperar as contas, use os códigos de recuperação de cada serviço e cadastre o 2FA de novo.
+
+Se lembrar a senha antiga depois: feche o app, renomeie o `vault.dat` atual (se quiser guardá-lo) e renomeie o backup para `vault.dat`.
+
 ## Desempenho
 
 Memória em uso medida no Windows 10, `go1.27`:
@@ -115,6 +123,7 @@ Memória em uso medida no Windows 10, `go1.27`:
 - [ ] Atalho global configurável
 - [ ] Reordenação por arrastar
 - [x] Início automático com o Windows (liga/desliga em Opções ou no menu do ícone)
+- [x] Esqueci a senha: cofre novo guardando o antigo como backup
 - [ ] Multi-idiomas
 - [x] Ler QR code da tela (via print com Win+Shift+S)
 

@@ -22,9 +22,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 
@@ -301,3 +303,26 @@ func wipe(b []byte) {
 // UseFastKDFForTests troca o Argon2id por parâmetros leves. Só para testes de
 // outros pacotes; o app nunca chama isto.
 func UseFastKDFForTests() { defaultParams = kdfParams{Time: 1, Memory: 8 * 1024, Threads: 1} }
+
+// Reset guarda o cofre atual como backup (renomeando, nunca apagando) para
+// começar um cofre novo, ex.: quando a senha mestra foi esquecida. Devolve o
+// caminho do backup ("" se não havia cofre). Com a senha antiga, o backup
+// continua abrindo: basta renomeá-lo de volta para vault.dat.
+func (s *Store) Reset(now time.Time) (string, error) {
+	if _, err := os.Stat(s.Path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	dir := filepath.Dir(s.Path)
+	base := "vault-" + now.Format("2006-01-02-150405")
+	backup := filepath.Join(dir, base+".bak")
+	for i := 2; ; i++ { // nunca sobrescreve um backup existente
+		if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		backup = filepath.Join(dir, fmt.Sprintf("%s-%d.bak", base, i))
+	}
+	if err := os.Rename(s.Path, backup); err != nil {
+		return "", err
+	}
+	return backup, nil
+}

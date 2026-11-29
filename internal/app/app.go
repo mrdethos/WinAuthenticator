@@ -31,6 +31,7 @@ var (
 	ErrIndex    = errors.New("conta inexistente")
 
 	ErrAlreadyRegistered = errors.New("essas contas já estão cadastradas")
+	ErrResetUnlocked     = errors.New("bloqueie o cofre antes de começar um novo")
 )
 
 type App struct {
@@ -223,4 +224,16 @@ func (a *App) ChangePassword(password, confirm []byte) error {
 		return ErrMismatch
 	}
 	return a.sess.ChangePassword(a.vault, password)
+}
+
+// ResetVault é o "Esqueci a senha": guarda o cofre atual como backup e volta
+// para a tela de criar senha. Só funciona com o cofre bloqueado.
+func (a *App) ResetVault() (backup string, err error) {
+	if a.state == Unlocked {
+		return "", ErrResetUnlocked
+	}
+	if backup, err = a.store.Reset(a.now()); err != nil {
+		return "", err
+	}
+	return backup, a.refreshState()
 }

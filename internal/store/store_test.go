@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mrdethos/WinAuthenticator/internal/otp"
 )
@@ -148,5 +149,38 @@ func TestChangePassword(t *testing.T) {
 	}
 	if _, got, _ := s.Open([]byte("nova senha 456")); len(got.Active) != 0 {
 		t.Fatal("save depois da troca não usou a senha nova")
+	}
+}
+
+func TestResetKeepsBackup(t *testing.T) {
+	s := newStore(t)
+	sess, _, _ := s.Create([]byte("senha esquecida 1"))
+	_ = sess.Save(sample)
+
+	now := time.Date(2026, 11, 28, 14, 30, 5, 0, time.Local)
+	backup, err := s.Reset(now)
+	if err != nil || filepath.Base(backup) != "vault-2026-11-28-143005.bak" {
+		t.Fatalf("backup %q, erro %v", backup, err)
+	}
+	if st, _ := s.State(); st != NeedsSetup {
+		t.Fatal("depois do reset deveria pedir uma senha nova")
+	}
+	// O backup continua abrindo com a senha antiga.
+	if _, got, err := (&Store{Path: backup}).Open([]byte("senha esquecida 1")); err != nil || !equal(got, sample) {
+		t.Fatalf("backup não abre: %v", err)
+	}
+	// Um segundo reset no mesmo segundo não sobrescreve o primeiro backup.
+	sess2, _, _ := s.Create([]byte("outra senha 22"))
+	_ = sess2.Save(Vault{})
+	backup2, err := s.Reset(now)
+	if err != nil || backup2 == backup || filepath.Base(backup2) != "vault-2026-11-28-143005-2.bak" {
+		t.Fatalf("segundo backup %q, erro %v", backup2, err)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatal("o primeiro backup sumiu")
+	}
+	// Sem cofre, não faz nada.
+	if b, err := s.Reset(now); b != "" || err != nil {
+		t.Fatalf("sem cofre: %q %v", b, err)
 	}
 }

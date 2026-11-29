@@ -191,3 +191,21 @@ func names(es []otp.Entry) string {
 	}
 	return s
 }
+
+func TestResetVault(t *testing.T) {
+	a, _ := newApp(t)
+	_ = a.Create(pw, pw)
+	_, _ = a.Add([]otp.Entry{entry("A")})
+	if _, err := a.ResetVault(); !errors.Is(err, ErrResetUnlocked) {
+		t.Fatal("não pode resetar com o cofre aberto")
+	}
+	a.Lock()
+	backup, err := a.ResetVault()
+	if err != nil || backup == "" || a.State() != NeedsSetup {
+		t.Fatalf("reset: %q %v estado %v", backup, err, a.State())
+	}
+	nova := []byte("senha nova 789")
+	if err := a.Create(nova, nova); err != nil || len(a.Active()) != 0 {
+		t.Fatalf("cofre novo deveria começar vazio: %v", err)
+	}
+}
